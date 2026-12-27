@@ -1,0 +1,93 @@
+name: Publish Anki add-on release
+on:
+  push:
+    branches: [main]
+    paths:
+      - .github/release-request.json
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: publish-anki-addon-release
+  cancel-in-progress: false
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out exact release commit
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Set up Python 3.13
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: Verify release metadata
+        id: version
+        shell: bash
+        run: |
+          python - <<'PY'
+          import json, os, re
+          from pathlib import Path
+          meta = json.loads(Path('manifest.json').read_text(encoding='utf-8'))
+          req = json.loads(Path('.github/release-request.json').read_text(encoding='utf-8'))
+          version = str(req['version'])
+          if not re.fullmatch(r'\d+\.\d+\.\d+', version):
+              raise SystemExit(f'Invalid release version: {version!r}')
+          if version != str(meta['human_version']):
+              raise SystemExit('Release request does not match manifest human_version')
+          notes = Path(req['notes_file'])
+          if notes.is_absolute() or '..' in notes.parts or not notes.is_file():
+              raise SystemExit('Release notes file not found')
+          with open(os.environ['GITHUB_OUTPUT'], 'a', encoding='utf-8') as out:
+              out.write(f'tag=v{version}\n')
+              out.write(f'notes={notes.as_posix()}\n')
+              out.write(f'name={meta["name"]}\n')
+          PY
+      - name: Compile Python files
+        run: python -m compileall -q .
+      - name: Run tests
+        run: python -m unittest discover -s tests -v
+      - name: Build .ankiaddon
+        run: python scripts/build_ankiaddon.py
+      - name: Verify asset contents
+        shell: bash
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          from zipfile import ZipFile
+          files = list(Path('dist').glob('*.ankiaddon'))
+          if len(files) != 1:
+              raise SystemExit('Expected exactly one installable .ankiaddon')
+          with ZipFile(files[0]) as z:
+              if z.testzip() is not None:
+                  raise SystemExit('Archive integrity check failed')
+              contents = set(z.namelist())
+              if not {'__init__.py', 'manifest.json'} <= contents:
+                  raise SystemExit('Missing Anki add-on entry point or manifest')
+              if any(x == 'meta.json' or x.endswith('.pyc') or x.startswith('user_files/') for x in contents):
+                  raise SystemExit('Asset includes user data or build cache')
+          print(files[0])
+          PY
+      - name: Publish release and attach asset
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ steps.version.outputs.tag }}
+          RELEASE_NAME: ${{ steps.version.outputs.name }}
+          RELEASE_NOTES: ${{ steps.version.outputs.notes }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "Release $TAG already exists, refusing to overwrite."
+            exit 0
+          fi
+          if ! git ls-remote --tags --exit-code origin "refs/tags/$TAG" >/dev/null 2>&1; then
+            git tag "$TAG" "$GITHUB_SHA"
+            git push origin "$TAG"
+          fi
+          gh release create "$TAG" dist/*.ankiaddon --verify-tag \
+            --title "$RELEASE_NAME $TAG" \
+            --notes-file "$RELEASE_NOTES" \
+            --latest
