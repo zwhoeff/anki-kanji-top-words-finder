@@ -12,5 +12,5 @@ jobs:
           python-version: '3.13'
       - name: Compile Python files
         run: python -m compileall -q .
-          - name: Run Anki-independent tests
+      - name: Run Anki-independent tests
         run: python -m unittest discover -s tests -v
