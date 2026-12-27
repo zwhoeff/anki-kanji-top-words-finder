@@ -1,0 +1,14 @@
+{
+  "card_type": "Recognition",
+  "decending": 0,
+  "extra_search_param": "",
+  "kanji_deck_field": "Kanji",
+  "kanji_deck_name": "Japanese::Kanji",
+  "sort_field": "Frequency",
+  "sort_field2": "",
+  "sort_field3": "",
+  "word_field": "Expression",
+  "word_limit": 1,
+  "word_count_field": "Words_in_Anki",
+  "clear_stale_tags": true
+}
